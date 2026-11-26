@@ -1,8 +1,16 @@
 name: Deploy
 
-# Run by hand. The production environment holds the deploy key and requires
-# approval, so nothing reaches live without a person saying yes.
+# A push to main deploys itself once CI passes on that exact commit. Run it by
+# hand for anything else: a redeploy, a tag, or going back to an older commit.
+#
+# GitHub only starts workflow_run from the copy of this file on the default
+# branch (main). The production environment holds the deploy key; give it
+# required reviewers if every deploy should wait for a person to say yes.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
@@ -21,23 +29,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  decide:
+    # Only a green CI run for a push to main in this repository. A pull request
+    # from a fork can have a branch called main too, so its runs never count.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.pick.outputs.ref }}
+    steps:
+      - name: Pick the commit
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ inputs.ref || github.event.workflow_run.head_sha }}
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "Not a ref: $REF"; exit 1; }
+          if [ "$EVENT" = workflow_run ]; then
+            # CI runs can finish out of order. If main has moved on, the newer
+            # commit's own run deploys it, and this older one must not follow it.
+            tip="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)"
+            if [ "$tip" != "$REF" ]; then
+              echo "::notice::Not deploying ${REF:0:7}: main is now at ${tip:0:7}, which deploys on its own."
+              exit 0
+            fi
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
   deploy:
+    needs: decide
+    if: needs.decide.outputs.ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: production
+    env:
+      REF: ${{ needs.decide.outputs.ref }}
     steps:
-      - name: Check the ref
-        env:
-          REF: ${{ inputs.ref }}
-        run: '[[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]]'
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.decide.outputs.ref }}
       - name: Deploy over SSH
         env:
-          REF: ${{ inputs.ref }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
+          [ -n "$DEPLOY_SSH_KEY" ] || { echo "The production environment has no DEPLOY_SSH_KEY secret."; exit 1; }
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key

@@ -4,6 +4,17 @@ Live: `akwaaba.prod` on the RackNerd VPS, bench at `~/frappe-bench`, user `akwaa
 
 `deploy.sh <ref>` runs on the server: preflight → verified backup with files → maintenance mode → checkout → migrate the staging site, then live → clear caches → restart → maintenance off → smoke checks. If the smoke checks fail it goes back to the old code by itself. If a migrate fails, the site stays in maintenance mode for a person to decide.
 
+## Deploys from main
+
+A push to `main` deploys itself: once CI passes on that commit, the Deploy workflow runs `deploy.sh` with it. If CI fails, nothing deploys. `staging` runs CI only. Every site on one bench shares the same app code, so the server can't run a staging branch next to live. Work goes to `staging` and reaches live when it is merged into `main`. To redeploy, or to go back, run Deploy by hand with a tag or commit.
+
+Before the first automatic deploy:
+
+1. On GitHub, under Settings → Environments, create `production` with the secret `DEPLOY_SSH_KEY`: the private half of a key made only for deploys. Add required reviewers there if each deploy should wait for a yes.
+2. Put the public half in `~/.ssh/authorized_keys` for `akwaaba` on the server.
+3. Add the sudoers rule below. Without it, every deploy stops at the preflight, before anything changes.
+4. Give `main` this history, with the workflows on it. GitHub only starts the automatic deploy from the copy of `deploy.yml` on `main`.
+
 Before the very first deploy, the server has no copy of these scripts:
 
 ```bash
