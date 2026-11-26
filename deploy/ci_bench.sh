@@ -12,7 +12,9 @@ pin() {
 	commit="$(field "$1" commit)"
 	remote="$(git -C "$dir" remote | head -n 1)"
 	git -C "$dir" fetch --quiet --depth 1 "$remote" "$commit"
-	git -C "$dir" checkout --quiet "$commit"
+	# get-app's yarn install can rewrite a tracked lock file (e.g. islands/yarn.lock);
+	# this bench is thrown away and `bench setup requirements` reinstalls, so drop it.
+	git -C "$dir" checkout --quiet --force "$commit"
 }
 
 pip install --quiet frappe-bench
