@@ -51,6 +51,10 @@ doc_events = {
         # Item form show up in the storefront without a separate upload.
         "on_update": "akwaaba_theme.doc_events.sync_item_image_to_website_item",
     },
+    "Item Group": {
+        # One collection per homepage card: picking a card takes it off the other one.
+        "on_update": "akwaaba_theme.doc_events.claim_homepage_slot",
+    },
     "Website Item": {
         # Mirror hover_video_file → hover_video_url so admins don't have to
         # copy the /files/ URL themselves. Pasted URLs win.

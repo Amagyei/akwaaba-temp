@@ -74,9 +74,14 @@ def _call(method, url, path, *, json=None, timeout=30):
 		raise Unreachable(f"Couldn't reach the local image tool at {url}: {e.__class__.__name__}")
 
 
-def submit_job(*, url, prompt, image_bytes, aspect_ratio="3:4", image_size="1K", seed=None, timeout=60):
+def submit_job(*, url, prompt, image_bytes, aspect_ratio="3:4", image_size="1K", seed=None, timeout=60,
+		canvas=None, hem=None):
 	"""Queue a drawing on the image Mac and return its job id. The same request with the same
-	seed returns the same job, so a retry after a dropped connection doesn't draw twice."""
+	seed returns the same job, so a retry after a dropped connection doesn't draw twice.
+
+	canvas="auto": keep the garment's own pixels and draw only the person and scene around it;
+	the image Mac maps the garment itself. `hem` (0-1, fraction of the photo's height) tells it
+	where the hem is, so the dress form's stand below it is drawn over too."""
 	width, height = dimensions(aspect_ratio, image_size)
 	body = {
 		"prompt": prompt,
@@ -87,6 +92,10 @@ def submit_job(*, url, prompt, image_bytes, aspect_ratio="3:4", image_size="1K",
 	}
 	if seed is not None:
 		body["seed"] = seed
+	if canvas:
+		body["canvas"] = canvas
+		if hem is not None:
+			body["hem"] = hem
 	resp = _call("POST", url, "/jobs", json=body, timeout=timeout)
 	if resp.status_code != 202:
 		raise GeminiError(f"The local image tool answered {resp.status_code}: {resp.text[:200]}")
@@ -94,6 +103,15 @@ def submit_job(*, url, prompt, image_bytes, aspect_ratio="3:4", image_size="1K",
 		return resp.json()["job_id"]
 	except (ValueError, KeyError):
 		raise GeminiError("The local image tool didn't accept the job.")
+
+
+def features(*, url):
+	"""What the image Mac can do, from /health: e.g. {"jobs", "batches", "canvas"}."""
+	resp = _call("GET", url, "/health", timeout=10)
+	try:
+		return set(resp.json().get("features") or [])
+	except ValueError:
+		return set()
 
 
 def job_status(*, url, job_id):

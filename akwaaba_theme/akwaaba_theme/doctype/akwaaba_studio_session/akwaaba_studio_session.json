@@ -11,7 +11,14 @@
   "item",
   "option_kind",
   "options_json",
+  "garment_shape",
   "garment_length",
+  "garment_length_inches",
+  "garment_waist",
+  "garment_waist_inches",
+  "garment_belt",
+  "garment_waist_closed_inches",
+  "garment_slit",
   "est_cost_usd",
   "photos_section",
   "source_image",
@@ -65,10 +72,49 @@
    "hidden": 1
   },
   {
+   "fieldname": "garment_shape",
+   "fieldtype": "Select",
+   "label": "Shape",
+   "options": "\nRectangle\nRectangle with sleeves\nShaped dress"
+  },
+  {
    "fieldname": "garment_length",
+   "fieldtype": "Select",
+   "label": "Length",
+   "options": "\nMini\nMidi\nMaxi"
+  },
+  {
+   "fieldname": "garment_length_inches",
    "fieldtype": "Data",
-   "label": "Garment Length",
-   "description": "Told to the image model, because models tend to shorten long garments."
+   "label": "Length In Inches"
+  },
+  {
+   "fieldname": "garment_waist",
+   "fieldtype": "Select",
+   "label": "Waist",
+   "options": "\nNarrow\nWide"
+  },
+  {
+   "fieldname": "garment_waist_inches",
+   "fieldtype": "Data",
+   "label": "Waist In Inches"
+  },
+  {
+   "fieldname": "garment_belt",
+   "fieldtype": "Select",
+   "label": "Belt",
+   "options": "\nInside\nOutside\nNo belt"
+  },
+  {
+   "fieldname": "garment_waist_closed_inches",
+   "fieldtype": "Data",
+   "label": "Waist Closes To (Inches)"
+  },
+  {
+   "fieldname": "garment_slit",
+   "fieldtype": "Select",
+   "label": "Slit At The Bottom",
+   "options": "\nNo slit\nSide\nFront"
   },
   {
    "fieldname": "est_cost_usd",
@@ -129,7 +175,7 @@
  ],
  "image_field": "source_image",
  "links": [],
- "modified": "2026-11-04 18:00:00.000000",
+ "modified": "2026-11-04 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Akwaaba Theme",
  "name": "Akwaaba Studio Session",

@@ -21,6 +21,10 @@
 		"Slicing the grid…",
 	];
 
+	var GARMENT_KEYS = ["garment_shape", "garment_length", "garment_length_inches", "garment_waist", "garment_waist_inches", "garment_belt", "garment_waist_closed_inches", "garment_slit"];
+	// Almost every piece has a belt that closes the waist to 24 inches, mostly hidden inside.
+	var GARMENT_DEFAULTS = { garment_belt: "Inside", garment_waist_closed_inches: "24" };
+
 	var bootEl = document.getElementById("stu-boot");
 	var S = {
 		boot: bootEl ? JSON.parse(bootEl.textContent || "{}") : {},
@@ -41,7 +45,14 @@
 		engine: ((S_first(bootEl, "engines")) || {}).key || "",
 		optKind: "",           // "", Size or Colour
 		optRows: [],           // [{label, price}], including rows still being typed
-		length: "",            // the garment's length, told to the image model
+		garment_shape: "",     // told to the image model, and shown on the product page
+		garment_length: "",
+		garment_length_inches: "",
+		garment_waist: "",
+		garment_waist_inches: "",
+		garment_belt: "",
+		garment_waist_closed_inches: "",
+		garment_slit: "",
 		sourceLabel: "",       // which option's photo the AI starts from
 		extraLabel: "",        // which option the next added photos belong to
 	};
@@ -196,7 +207,8 @@
 		if (isNew) {
 			S.optKind = sess.option_kind || "";
 			S.optRows = (sess.options || []).slice();
-			S.length = sess.garment_length || "";
+			var unset = GARMENT_KEYS.every(function (k) { return !sess[k]; });
+			GARMENT_KEYS.forEach(function (k) { S[k] = sess[k] || (unset && GARMENT_DEFAULTS[k]) || ""; });
 		}
 		var labels = (sess.options || []).map(function (o) { return o.label; });
 		if (labels.indexOf(S.sourceLabel) < 0) S.sourceLabel = labels[0] || "";
@@ -338,6 +350,7 @@
 				'<div class="stu-opt__row">' +
 				'<input data-opt="label" data-i="' + i + '" aria-label="Name of this ' + word + '" placeholder="' + (word === "size" ? "Mini" : "Indigo") + '" autocomplete="off" value="' + esc(row.label) + '">' +
 				'<input data-opt="price" data-i="' + i + '" aria-label="Price" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Price" value="' + esc(row.price || "") + '">' +
+				(word === "size" ? '<input data-opt="inches" data-i="' + i + '" aria-label="Length in inches" autocomplete="off" placeholder="Inches" value="' + esc(row.inches || "") + '">' : "") +
 				'<button type="button" class="stu-opt__del" data-act="opt-remove" data-i="' + i + '" aria-label="Remove this ' + word + '">×</button>' +
 				"</div>" +
 				(row.label ? '<div class="stu-opt__photos">' + photos.map(function (r) {
@@ -394,8 +407,14 @@
 				return '<option value="' + esc(e.key) + '"' + (e.key === S.engine ? " selected" : "") + ">" + esc(e.label) + "</option>";
 			}).join("") + "</select>");
 		}
-		html += field("Garment length", '<input data-story="length" list="stu-lengths" autocomplete="off" placeholder="e.g. floor-length maxi" value="' + esc(S.length) + '">' +
-			'<datalist id="stu-lengths"><option value="mini"><option value="knee-length"><option value="midi"><option value="ankle-length"><option value="floor-length maxi"></datalist>');
+		html += field("Shape", storySelect("garment_shape", [["", "Not set"], ["Rectangle", "Rectangle, no sleeves"], ["Rectangle with sleeves", "Rectangle, sleeves added"], ["Shaped dress", "Tailored dress, sleeves added"]])) +
+			field("Length", storySelect("garment_length", [["", "Not set"], ["Mini", "Mini"], ["Midi", "Midi"], ["Maxi", "Maxi"]])) +
+			field("Length in inches", storyInches("garment_length_inches", "e.g. 58–60")) +
+			field("Waist", storySelect("garment_waist", [["", "Not set"], ["Narrow", "Narrow, opens up"], ["Wide", "Wide, same width top to bottom"]])) +
+			field("Waist in inches", storyInches("garment_waist_inches", "e.g. 60")) +
+			field("Belt", storySelect("garment_belt", [["", "Not set"], ["Inside", "Inside, not visible"], ["Outside", "On the outside"], ["No belt", "No belt"]])) +
+			field("Waist closes to, in inches", storyInches("garment_waist_closed_inches", "e.g. 24")) +
+			field("Slit at the bottom", storySelect("garment_slit", [["", "Not set"], ["No slit", "No slit"], ["Side", "On the side"], ["Front", "At the front"]]));
 		var options = S.session.options || [];
 		if (options.length) {
 			html += field("Start from the photo of", '<select data-story="sourceLabel">' + options.map(function (o) {
@@ -403,6 +422,22 @@
 			}).join("") + "</select>");
 		}
 		return html;
+	}
+
+	function storySelect(key, choices) {
+		return '<select data-story="' + key + '">' + choices.map(function (c) {
+			return '<option value="' + esc(c[0]) + '"' + (c[0] === S[key] ? " selected" : "") + ">" + esc(c[1]) + "</option>";
+		}).join("") + "</select>";
+	}
+
+	function storyInches(key, placeholder) {
+		return '<input data-story="' + key + '" inputmode="text" autocomplete="off" placeholder="' + placeholder + '" value="' + esc(S[key]) + '">';
+	}
+
+	function garmentDetails() {
+		var out = {};
+		GARMENT_KEYS.forEach(function (k) { out[k] = S[k]; });
+		return out;
 	}
 
 	function viewStyles() {
@@ -682,7 +717,7 @@
 			arc: S.arc,
 			engine: S.engine,
 			option_label: S.sourceLabel,
-			garment_length: S.length,
+			garment: garmentDetails(),
 		}).then(function (sess) {
 			return sess;
 		}, function (e) {
@@ -721,7 +756,7 @@
 		allRows().forEach(function (r) { selection[r.id] = S.inc[r.id] ? 1 : 0; });
 		var main = S.main && S.inc[S.main] ? S.main : (kept[0] && kept[0].id) || null;
 		var f = S.form;
-		var data = { selection: selection, main: main, mode: S.mode };
+		var data = { selection: selection, main: main, mode: S.mode, garment: garmentDetails() };
 
 		if (S.mode === "existing") {
 			if (!S.existing) { toast("Pick the item first.", "error"); focusDetails(); return; }

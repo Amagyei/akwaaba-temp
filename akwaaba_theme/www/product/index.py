@@ -17,6 +17,14 @@ from akwaaba_theme.stock import sold_out_codes
 
 DEFAULT_PRICE_LIST = "Akwaaba Retail"
 _SIZE_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "XXXL"]
+_SHAPE_TEXT = {
+	"Rectangle": "Rectangle, no sleeves",
+	"Rectangle with sleeves": "Rectangle, with sleeves added",
+	"Shaped dress": "Tailored, with sleeves",
+}
+_WAIST_NOTE = {"Narrow": "opens up", "Wide": "same width top to bottom"}
+_SLIT_TEXT = {"Side": "On the side", "Front": "At the front"}
+_BELT_TEXT = {"Inside": "Inside, not visible", "Outside": "On the outside"}
 
 
 def get_context(context):
@@ -40,7 +48,7 @@ def get_context(context):
 	context.item = item
 	context.gallery = _gallery(item)
 	context.attachments = _attachments(item, exclude=context.gallery)
-	context.specs = _specs(item.get("name"))
+	context.specs = _garment_specs(item, context.variant_options) + _specs(item.get("name"))
 	context.description = _description(item)
 	context.currency = "GHS"
 	context.price = item.get("price")
@@ -90,6 +98,9 @@ def _fetch_one(where, values):
 			wi.item_group, wi.route, wi.slideshow, wi.short_description,
 			wi.web_long_description, wi.description, wi.has_variants,
 			wi.variant_of, wi.on_backorder,
+			wi.garment_shape, wi.garment_length, wi.garment_length_inches, wi.garment_waist,
+			wi.garment_waist_inches, wi.garment_belt, wi.garment_waist_closed_inches,
+			wi.garment_slit, wi.garment_details_hidden,
 			COALESCE(NULLIF(wi.website_image, ''), i.image) AS website_image,
 			ip.price_list_rate AS price,
 			iva.attribute_value AS _size
@@ -119,7 +130,7 @@ def _variants(item):
 	variants = frappe.db.sql(
 		"""
 		SELECT
-			wi.item_code, wi.on_backorder, wi.website_image, wi.slideshow,
+			wi.item_code, wi.on_backorder, wi.website_image, wi.slideshow, wi.garment_length_inches,
 			iva.attribute, iva.attribute_value AS size,
 			ip.price_list_rate AS price
 		FROM `tabWebsite Item` wi
@@ -150,6 +161,7 @@ def _variants(item):
 			"price": float(v.price or 0),
 			"oos": bool(v.on_backorder) or v.item_code in sold_out,
 			"images": _gallery(v),
+			"length_inches": v.garment_length_inches,
 		}
 		for v in variants
 	]
@@ -227,6 +239,35 @@ def _attachments(item, exclude=()):
 				seen.add(row.file_url)
 				files.append(row)
 	return files
+
+
+def _garment_specs(item, variant_options):
+	"""Fit details for the buyer, from the same fields the image model is told. "No belt" and
+	"No slit" are for the model: they'd only be noise here. Each option's own length wins."""
+	belt = _BELT_TEXT.get(item.get("garment_belt"))
+	closes = item.get("garment_waist_closed_inches")
+	if item.get("garment_details_hidden"):
+		return []
+
+	lengths = [f"{v['size']}: {v['length_inches']} in" for v in variant_options if v.get("length_inches")]
+	length = " · ".join(lengths) or _joined(item.get("garment_length"), _inches(item.get("garment_length_inches")))
+	waist = _joined(item.get("garment_waist"), _inches(item.get("garment_waist_inches")), _WAIST_NOTE.get(item.get("garment_waist")))
+	rows = [
+		("Shape", _SHAPE_TEXT.get(item.get("garment_shape"))),
+		("Length", length),
+		("Waist", waist),
+		("Belt", belt and _joined(belt, f"closes the waist to {closes} in" if closes else "adjusts the waist")),
+		("Slit", _SLIT_TEXT.get(item.get("garment_slit"))),
+	]
+	return [{"label": label, "description": text} for label, text in rows if text]
+
+
+def _inches(value):
+	return f"{value} in" if value else None
+
+
+def _joined(*parts):
+	return ", ".join(filter(None, parts))
 
 
 def _specs(wi_name):

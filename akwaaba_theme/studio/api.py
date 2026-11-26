@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import random
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import frappe
@@ -38,6 +39,35 @@ ENGINE_GEMINI = "gemini"
 ENGINE_LOCAL = "local"
 STALE_AFTER_SECS = 300  # a "Generating" session older than this was abandoned
 STORE_TRIES = 5  # a finished drawing that won't save here: stop asking after this many tries
+GARMENT_CHOICES = {
+	"garment_shape": ("Rectangle", "Rectangle with sleeves", "Shaped dress"),
+	"garment_length": catalog.LENGTHS,
+	"garment_waist": ("Narrow", "Wide"),
+	"garment_belt": ("Inside", "Outside", "No belt"),
+	"garment_slit": ("No slit", "Side", "Front"),
+}
+GARMENT_SHAPE = {
+	"Rectangle": (
+		"Shape: one wide, flat rectangle of fabric with no sleeves. It is not a shaped dress: "
+		"both sides fall straight down to the hem, past her arms. Her arms stay down or close to "
+		"her sides in every shot — no pose with a raised or outstretched arm, because that opens "
+		"the side seam and could look like a sleeve or a cut that isn't there."
+	),
+	"Rectangle with sleeves": (
+		"Shape: one wide, flat rectangle of fabric with short sleeves added at its top corners. It is not "
+		"a shaped dress: there is no taper, and both sides fall straight from the sleeves to the hem."
+	),
+	"Shaped dress": (
+		"Shape: a tailored dress, not a flat rectangle. It is shaped in at the waist and falls over her "
+		"body, with short set-in sleeves at the shoulder."
+	),
+}
+LENGTH_REACH = {"Mini": "ending above the knee", "Midi": "ending at mid-calf", "Maxi": "reaching her ankles"}
+WAIST_SHAPE = {
+	"Narrow": "It is defined at the waist.",
+	"Wide": "It is as wide as the rest of the garment, the same width from top to bottom, with no shaping at the waist.",
+}
+INCHES = re.compile(r"^\d+(\.\d+)?(–\d+(\.\d+)?)?$")
 GALLERY_KINDS = ("AI", "AI Raw")
 SUPPORTING_KINDS = ("Original", "Extra")
 
@@ -185,7 +215,11 @@ def set_options(session, kind=None, options=None):
 		if label.lower() in seen:
 			frappe.throw(f"{label} is listed twice.")
 		seen.add(label.lower())
-		clean.append({"label": label, "price": flt(option.get("price"))})
+		row = {"label": label, "price": flt(option.get("price"))}
+		inches = _clean_inches(option.get("inches"))
+		if inches:
+			row["inches"] = inches
+		clean.append(row)
 
 	labels = [o["label"] for o in clean]
 	for r in sess.images:
@@ -238,7 +272,7 @@ def remove_rows(session, rows):
 # ---------------------------------------------------------------------------
 
 @frappe.whitelist(methods=["POST"])
-def generate(session, prompts, model=None, arc=None, engine=None, option_label=None, garment_length=None):
+def generate(session, prompts, model=None, arc=None, engine=None, option_label=None, garment=None):
 	"""Run each prompt against the source photo; slice and store the results.
 
 	Prompts run in parallel. A failed prompt doesn't sink the others — its
@@ -257,8 +291,7 @@ def generate(session, prompts, model=None, arc=None, engine=None, option_label=N
 	if current.status == "Generating" and not _is_stale(current) and not current.host_jobs:
 		frappe.throw("Still working on the last request — hang on a moment.")
 	sess.reload()  # as it stands now that the row is ours
-	if garment_length is not None:
-		sess.db_set("garment_length", " ".join(garment_length.split())[:140] or None, update_modified=False)
+	_set_garment_details(sess, garment)
 
 	s = _settings()
 	if not cint(s.enabled):
@@ -281,7 +314,7 @@ def generate(session, prompts, model=None, arc=None, engine=None, option_label=N
 		ai_model, size = _model_for(p, s)
 		jobs.append({
 			"prompt": p, "model": ai_model, "size": size,
-			"text": _full_prompt(p, s, person, story, sess.garment_length),
+			"text": _full_prompt(p, s, person, story, _garment_details(sess, option_label)),
 			"label": f"{person.name} · {story.name}" if cint(p.uses_model_arc) else None,
 		})
 	source = _file_bytes(sess, _source_for(sess, option_label))
@@ -436,7 +469,7 @@ def _store_host_result(sess, j, run_no, url):
 	rows_before = len(sess.images)
 	frappe.db.savepoint("studio_store_run")
 	try:
-		_store_run(sess, frappe.get_doc(PROMPT, j["prompt"]), run_no, data, j.get("label"), j.get("option_label"))
+		_store_run(sess, frappe.get_doc(PROMPT, j["prompt"]), run_no, data, j.get("label"), j.get("option_label"), exact=True)
 	except Exception:
 		del sess.images[rows_before:]
 		frappe.db.rollback(save_point="studio_store_run")
@@ -548,10 +581,10 @@ def _forget_on_host(sess):
 			break
 
 
-def _store_run(sess, prompt, run_no, data, run_label=None, option_label=None):
+def _store_run(sess, prompt, run_no, data, run_label=None, option_label=None, exact=False):
 	img = Image.open(io.BytesIO(data))
 	img.load()
-	panels, seams_ok = slicer.slice_grid(img, prompt.rows, prompt.cols)
+	panels, seams_ok = slicer.slice_grid(img, prompt.rows, prompt.cols, exact=exact)
 	has_main = any(cint(r.is_main) for r in sess.images)
 	main_panel = min(max(1, cint(prompt.default_main_panel) or 1), len(panels))
 
@@ -592,6 +625,7 @@ def finalize(session, data):
 	require_studio_user()
 	sess = _get_session(session, editable=True)
 	data = frappe._dict(frappe.parse_json(data) or {})
+	_set_garment_details(sess, data.get("garment"))
 
 	selection = data.get("selection") or {}
 	for r in sess.images:
@@ -625,7 +659,7 @@ def finalize(session, data):
 		item_code = data.get("existing_item")
 		if not item_code or not frappe.db.exists("Item", item_code):
 			frappe.throw("Pick the item to add these photos to.")
-		wi = catalog.add_to_item(item_code=item_code, set_main=bool(cint(data.get("set_main"))), **kw)
+		wi = catalog.add_to_item(item_code=item_code, set_main=bool(cint(data.get("set_main"))), garment=_garment_values(sess), **kw)
 		title = frappe.db.get_value("Item", item_code, "item_name")
 	else:
 		item_name = (data.get("item_name") or "").strip()
@@ -642,6 +676,7 @@ def finalize(session, data):
 			description=(data.get("description") or "").strip(),
 			publish=bool(cint(data.get("publish"))),
 			is_stock_item=1 if data.get("stock_mode") == "limited" else 0,
+			garment=_garment_values(sess),
 		)
 		options = _options(sess)
 		if options:
@@ -712,7 +747,77 @@ def _model_for(prompt, s):
 	return model, gemini.resolve_size(model, size)
 
 
-def _full_prompt(prompt, s, person=None, story=None, garment_length=None):
+def _clean_inches(value):
+	"""58/60, 58-60 and "58 to 60 in" all become 58–60."""
+	text = re.sub(r"""\s*(inches|inch|in|")\s*$""", "", " ".join(str(value or "").split()), flags=re.I)
+	text = re.sub(r"\s*(/|-|–|—|\bto\b)\s*", "–", text)
+	if text and not INCHES.match(text):
+		frappe.throw("Enter inches as a number or a range, such as 58–60.")
+	return text or None
+
+
+def _set_garment_details(sess, garment):
+	"""Keep what the form sent. A field it didn't send stays as saved."""
+	garment = frappe.parse_json(garment) if garment else {}
+	values = {}
+	for field in catalog.GARMENT_FIELDS:
+		if field not in garment:
+			continue
+		if field.endswith("_inches"):
+			values[field] = _clean_inches(garment[field])
+			continue
+		values[field] = garment[field] or None
+		if values[field] and values[field] not in GARMENT_CHOICES[field]:
+			frappe.throw(f"{values[field]} isn't one of the choices for this piece's {field.replace('garment_', '')}.")
+	if values:
+		sess.db_set(values, update_modified=False)
+
+
+def _garment_values(sess):
+	return {field: sess.get(field) for field in catalog.GARMENT_FIELDS}
+
+
+def _garment_details(sess, option_label=None):
+	"""What the photo can't be trusted to carry: image models fit a garment to the woman's
+	body, shorten it and make it shiny unless told otherwise."""
+	length, inches = sess.garment_length, sess.garment_length_inches
+	option = next((o for o in _options(sess) if o["label"] == option_label), None)
+	if option and sess.option_kind == "Size":
+		length, inches = catalog.option_length(option, length, inches)
+
+	lines = [GARMENT_SHAPE[sess.garment_shape]] if sess.garment_shape else []
+	if length or inches:
+		parts = [
+			length and length.lower(),
+			inches and f"{inches} inches from top to hem",
+			LENGTH_REACH.get(length),
+		]
+		lines.append(f"Length: {', '.join(filter(None, parts))}. Wherever the whole garment is in frame, its hem falls at exactly this length.")
+	if sess.garment_waist or sess.garment_waist_inches:
+		parts = [sess.garment_waist and sess.garment_waist.lower(), sess.garment_waist_inches and f"{sess.garment_waist_inches} inches"]
+		lines.append(f"Waist: {', '.join(filter(None, parts))}. {WAIST_SHAPE.get(sess.garment_waist, '')}".strip())
+	if sess.garment_belt == "Inside":
+		lines.append("Belt: on the inside and never visible, so no belt, tie or drawstring shows.")
+	elif sess.garment_belt == "Outside":
+		lines.append("Belt: a visible belt on the outside, at the waist.")
+	elif sess.garment_belt == "No belt":
+		lines.append("Belt: none, and no drawstring or tie.")
+	if sess.garment_slit == "No slit":
+		lines.append("Slit: none. The hem is closed all the way round, and no leg shows through the garment.")
+	elif sess.garment_slit == "Side":
+		lines.append("Slit: at the side of the hem only. There is no slit at the front.")
+	elif sess.garment_slit == "Front":
+		lines.append("Slit: at the front of the hem.")
+	if not lines:
+		return None
+	return " ".join((
+		"This garment's shape must not change.", *lines,
+		"It keeps this exact shape on her and is not reshaped to fit her body.",
+		"The fabric's finish stays as in the photo, with no added shine.",
+	))
+
+
+def _full_prompt(prompt, s, person=None, story=None, garment_details=None):
 	text = (prompt.prompt or "").strip()
 	if cint(prompt.uses_model_arc):
 		text = text.replace("{story}", _full_story(prompt, person, story))
@@ -727,9 +832,8 @@ def _full_prompt(prompt, s, person=None, story=None, garment_length=None):
 			"with no gaps, borders, frames, captions or dividing lines between them. "
 			"Keep each panel's subject fully inside its own panel."
 		)
-	if garment_length:
-		# Image models tend to shorten long garments unless told.
-		parts.append(f"Garment length: {garment_length}. Wherever the whole garment is in frame, its hem falls at exactly this length.")
+	if garment_details:
+		parts.append(garment_details)
 	if (s.house_style or "").strip():
 		parts.append(s.house_style.strip())
 	return "\n\n".join(parts)
@@ -896,7 +1000,7 @@ def _payload(sess):
 		# don't hold the page up: they may take hours, and the drafts already back can be reviewed.
 		"busy": sess.status == "Generating" and not sess.host_jobs and not _is_stale(sess),
 		"queued": len(_host_jobs(sess)),
-		"garment_length": sess.garment_length,
+		**_garment_values(sess),
 		"item": sess.item,
 		"est_cost": flt(sess.est_cost_usd, 4),
 		"source": sess.source_image,

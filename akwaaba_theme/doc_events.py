@@ -70,3 +70,15 @@ def backfill_website_item_images():
 	frappe.db.commit()
 	print(f"Backfilled {len(rows)} Website Item images.")
 	return len(rows)
+
+
+def claim_homepage_slot(doc, method=None):
+	"""A homepage card (Short, Midi or Long) shows one collection: the one that
+	picked it last. Others that had the same card lose it."""
+	slot = doc.get("homepage_slot")
+	if not slot:
+		return
+	for other in frappe.get_all(
+		"Item Group", filters={"homepage_slot": slot, "name": ["!=", doc.name]}, pluck="name"
+	):
+		frappe.db.set_value("Item Group", other, "homepage_slot", None)

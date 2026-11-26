@@ -13,7 +13,7 @@ PRICE_LIST = "Akwaaba Retail"
 FIELDS = {
 	"Item Group": [
 		"item_group_name", "parent_item_group", "is_group", "route", "description", "image",
-		"show_in_website", "homepage_position", "homepage_eyebrow", "homepage_caption", "show_in_nav",
+		"show_in_website", "homepage_slot", "homepage_position", "homepage_eyebrow", "homepage_caption", "show_in_nav",
 	],
 	"Item": [
 		"item_name", "item_group", "description", "stock_uom", "is_stock_item", "has_variants",
@@ -26,6 +26,8 @@ FIELDS = {
 		"has_variants", "variant_of", "hover_video_file", "hover_video_url", "hover_video_poster_url",
 		"feature_on_hero", "hero_position", "colorway_code",
 		"loom_strip", "loom_thumb", "loom_warp_colors", "loom_bobbin_color",
+		"garment_shape", "garment_length", "garment_length_inches", "garment_waist", "garment_waist_inches",
+		"garment_belt", "garment_waist_closed_inches", "garment_slit", "garment_details_hidden",
 	],
 	"Website Slideshow": ["slideshow_name"],
 }

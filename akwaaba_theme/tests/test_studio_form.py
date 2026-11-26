@@ -13,11 +13,15 @@ from PIL import Image
 from akwaaba_theme import stock
 from akwaaba_theme.catalog_sync.export import export_catalog
 from akwaaba_theme.install import ensure_studio_defaults
-from akwaaba_theme.studio import api as studio, gemini, local_engine
+from akwaaba_theme.studio import api as studio, catalog, gemini, local_engine, slicer
 from akwaaba_theme.tests.test_studio import StudioTestCase, jpeg_bytes, make_session, unique_name
 from akwaaba_theme.www.product import index as product_page
 
 ABENA, ARC_1 = "Abena", "Hesitation to Authority"
+BUBU = {
+	"garment_shape": "Rectangle with sleeves", "garment_length": "Maxi", "garment_length_inches": "58/60", "garment_waist": "Wide",
+	"garment_waist_inches": "60 in", "garment_belt": "Inside", "garment_waist_closed_inches": "24", "garment_slit": "Side",
+}
 
 
 def story_prompt():
@@ -344,17 +348,88 @@ class TestLocalEngine(FormTestCase):
 			studio.collect_host_jobs()
 		self.assertGreaterEqual(rollback.call_count, 2)
 
-	def test_the_garment_length_reaches_the_prompt_and_stays_on_the_session(self):
+	def test_the_garment_details_reach_the_prompt_and_stay_on_the_session(self):
 		FakeLocalTool.finished = False
 		sess = make_session()
-		out = studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment_length="  floor-length   maxi ")
-		self.assertEqual(out["garment_length"], "floor-length maxi")
-		self.assertIn("Garment length: floor-length maxi.", FakeLocalTool.requests_seen[0][1]["prompt"])
+		out = studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment=BUBU)
+		self.assertEqual(
+			[out[field] for field in catalog.GARMENT_FIELDS],
+			["Rectangle with sleeves", "Maxi", "58–60", "Wide", "60", "Inside", "24", "Side"],
+		)
+		prompt = FakeLocalTool.requests_seen[0][1]["prompt"]
+		for line in (
+			"Shape: one wide, flat rectangle of fabric with short sleeves added at its top corners.",
+			"Length: maxi, 58–60 inches from top to hem, reaching her ankles.",
+			"Waist: wide, 60 inches.",
+			"the same width from top to bottom",
+			"Belt: on the inside and never visible",
+			"at the side of the hem only",
+		):
+			self.assertIn(line, prompt)
+		self.assertNotIn("24", prompt.split("This garment's shape")[1].split("The fabric's finish")[0])  # it's shown open
 		out = studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL)
-		self.assertEqual(out["garment_length"], "floor-length maxi")
-		out = studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment_length="")
+		self.assertEqual(out["garment_slit"], "Side")  # sending nothing keeps what's saved
+		blank = {field: "" for field in catalog.GARMENT_FIELDS}
+		out = studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment=blank)
 		self.assertIsNone(out["garment_length"])
-		self.assertNotIn("Garment length", FakeLocalTool.requests_seen[-1][1]["prompt"])
+		self.assertNotIn("garment's shape", FakeLocalTool.requests_seen[-1][1]["prompt"])
+
+	def test_each_choice_says_what_it_means(self):
+		FakeLocalTool.finished = False
+		sess = make_session()
+		studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment={
+			"garment_shape": "Rectangle", "garment_waist": "Narrow", "garment_waist_inches": "30", "garment_belt": "Outside", "garment_slit": "Front",
+		})
+		prompt = FakeLocalTool.requests_seen[-1][1]["prompt"]
+		for words in ("rectangle of fabric with no sleeves", "Waist: narrow, 30 inches. It is defined at the waist.", "a visible belt on the outside", "at the front of the hem"):
+			self.assertIn(words, prompt)
+		studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment={"garment_belt": "No belt", "garment_slit": "No slit"})
+		prompt = FakeLocalTool.requests_seen[-1][1]["prompt"]
+		for words in ("Belt: none", "Slit: none"):
+			self.assertIn(words, prompt)
+
+	def test_sleeveless_rectangles_keep_her_arms_down(self):
+		# A raised arm on a sleeveless rectangle opens the side and can look like a sleeve.
+		FakeLocalTool.finished = False
+		sess = make_session()
+		studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment={"garment_shape": "Rectangle"})
+		self.assertIn("no pose with a raised or outstretched arm", FakeLocalTool.requests_seen[-1][1]["prompt"])
+		studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment={"garment_shape": "Rectangle with sleeves"})
+		self.assertNotIn("raised", FakeLocalTool.requests_seen[-1][1]["prompt"])
+
+	def test_a_shaped_dress_is_told_apart_from_a_rectangle(self):
+		FakeLocalTool.finished = False
+		sess = make_session()
+		studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment={"garment_shape": "Shaped dress"})
+		prompt = FakeLocalTool.requests_seen[-1][1]["prompt"]
+		self.assertIn("tailored dress, not a flat rectangle", prompt)
+		self.assertNotIn("raised", prompt)
+
+	def test_a_wrong_choice_or_measure_is_refused(self):
+		sess = make_session()
+		for garment in ({"garment_slit": "Back"}, {"garment_length": "Long"}, {"garment_waist_inches": "very wide"}):
+			with self.assertRaises(frappe.ValidationError):
+				studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_LOCAL, garment=garment)
+		self.assertEqual(FakeLocalTool.requests_seen, [])
+
+	def test_inches_can_be_typed_several_ways(self):
+		for typed in ("58/60", "58-60", "58 to 60", "58 - 60 in", '58–60"', "58-60 inches"):
+			self.assertEqual(studio._clean_inches(typed), "58–60")
+		self.assertEqual(studio._clean_inches("60"), "60")
+		self.assertEqual(studio._clean_inches("34.5 in"), "34.5")
+		self.assertIsNone(studio._clean_inches(""))
+
+	def test_grids_from_the_image_mac_are_cut_exactly_where_it_placed_them(self):
+		# Plain backdrop at the top of the lower panels looks like a gutter to the seam search.
+		grid = Image.new("RGB", (800, 1000), (225, 215, 190))
+		grid.paste(Image.effect_noise((800, 500), 80).convert("RGB"), (0, 0))
+		grid.paste(Image.effect_noise((800, 480), 80).convert("RGB"), (0, 520))
+		searched, _ = slicer.slice_grid(grid, 2, 2)
+		self.assertNotEqual(searched[2].height, 500)  # the mistake this guards against
+
+		panels, seams_ok = slicer.slice_grid(grid, 2, 2, exact=True)
+		self.assertTrue(seams_ok)
+		self.assertEqual([p.size for p in panels], [(400, 500)] * 4)
 
 	def test_unreachable_tool_comes_back_as_a_style_error(self):
 		frappe.db.set_single_value(studio.SETTINGS, "local_engine_url", "http://127.0.0.1:9")
@@ -472,6 +547,57 @@ class TestOptions(FormTestCase):
 	def test_made_to_order_is_the_default(self):
 		out = self.finalize(make_session())
 		self.assertEqual(frappe.db.get_value("Item", out["item_code"], "is_stock_item"), 0)
+
+	def test_saved_details_reach_the_product_page_and_the_catalog_sync(self):
+		out = self.finalize(make_session(), garment=BUBU)
+		item = product_page._resolve_item(frappe.db.get_value("Website Item", {"item_code": out["item_code"]}, "route"))
+		self.assertEqual(product_page._garment_specs(item, []), [
+			{"label": "Shape", "description": "Rectangle, with sleeves added"},
+			{"label": "Length", "description": "Maxi, 58–60 in"},
+			{"label": "Waist", "description": "Wide, 60 in, same width top to bottom"},
+			{"label": "Belt", "description": "Inside, not visible, closes the waist to 24 in"},
+			{"label": "Slit", "description": "On the side"},
+		])
+		synced = export_catalog()["website_items"][out["item_code"]]
+		self.assertEqual((synced["garment_length_inches"], synced["garment_slit"]), ("58–60", "Side"))
+
+		item["garment_details_hidden"] = 1
+		self.assertEqual(product_page._garment_specs(item, []), [])
+
+	def test_a_belt_shows_and_a_piece_with_no_details_shows_nothing(self):
+		out = self.finalize(make_session(), garment={"garment_belt": "Outside", "garment_waist": "Narrow", "garment_waist_inches": "30"})
+		item = product_page._resolve_item(frappe.db.get_value("Website Item", {"item_code": out["item_code"]}, "route"))
+		self.assertEqual(product_page._garment_specs(item, []), [
+			{"label": "Waist", "description": "Narrow, 30 in, opens up"},
+			{"label": "Belt", "description": "On the outside, adjusts the waist"},
+		])
+		out = self.finalize(make_session())
+		item = product_page._resolve_item(frappe.db.get_value("Website Item", {"item_code": out["item_code"]}, "route"))
+		self.assertEqual(product_page._garment_specs(item, []), [])
+
+	def test_a_size_named_for_a_length_has_its_own_inches(self):
+		sess = make_session()
+		studio.set_options(sess.name, "Size", frappe.as_json([
+			{"label": "Mini", "price": 300, "inches": "34"}, {"label": "Maxi", "price": 400, "inches": "58/60"},
+		]))
+		add_labeled_photo(studio._get_session(sess.name), "Maxi")
+		with patch.object(gemini, "edit_image", return_value=jpeg_bytes(800, 1000)) as call:
+			studio.generate(sess.name, [self.prompt], engine=studio.ENGINE_GEMINI, option_label="Maxi", garment={"garment_waist": "Wide"})
+		self.assertIn("Length: maxi, 58–60 inches", call.call_args.kwargs["prompt"])
+
+		out = self.finalize(studio._get_session(sess.name))
+		codes = frappe.get_all("Item", filters={"variant_of": out["item_code"]}, fields=["name", "item_name"])
+		lengths = {
+			c.item_name.rpartition(" — ")[2]: frappe.db.get_value("Website Item", {"item_code": c.name}, ["garment_length", "garment_length_inches", "garment_waist"])
+			for c in codes
+		}
+		self.assertEqual(lengths, {"Mini": ("Mini", "34", "Wide"), "Maxi": ("Maxi", "58–60", "Wide")})
+
+		item = product_page._resolve_item(frappe.db.get_value("Website Item", {"item_code": out["item_code"]}, "route"))
+		specs = product_page._garment_specs(item, product_page._variants(item))
+		self.assertEqual(specs[0]["label"], "Length")
+		self.assertIn("Maxi: 58–60 in", specs[0]["description"])
+		self.assertIn("Mini: 34 in", specs[0]["description"])
 
 	def test_variants_travel_in_the_catalog_sync(self):
 		sess = self.session_with("Size", [{"label": "Mini", "price": 350}])

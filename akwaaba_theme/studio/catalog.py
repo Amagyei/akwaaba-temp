@@ -20,6 +20,11 @@ from PIL import Image
 DEFAULT_PRICE_LIST = "Akwaaba Retail"
 WEB_MAX_PX = 1600
 WEB_QUALITY = 82
+GARMENT_FIELDS = (
+	"garment_shape", "garment_length", "garment_length_inches", "garment_waist",
+	"garment_waist_inches", "garment_belt", "garment_waist_closed_inches", "garment_slit",
+)
+LENGTHS = ("Mini", "Midi", "Maxi")
 
 # Twi/Ewe letters NFKD can't fold to ASCII (ɛ, ɔ, ŋ …) — keep them readable in URLs.
 _FOLD = str.maketrans({"ɛ": "e", "Ɛ": "E", "ɔ": "o", "Ɔ": "O", "ŋ": "n", "Ŋ": "N", "ƒ": "f", "ʋ": "v", "ɖ": "d"})
@@ -68,6 +73,15 @@ def _unique(make):
 	return make(0) + "-" + frappe.generate_hash(length=4).upper()
 
 
+def option_length(option, length=None, inches=None):
+	"""(length, inches) for one option. A size named Mini, Midi or Maxi is that length, with
+	its own inches. Any other option keeps the piece's length unless it has its own inches."""
+	label = (option.get("label") or "").title()
+	if label in LENGTHS:
+		return label, option.get("inches")
+	return length, option.get("inches") or inches
+
+
 def unique_route(base):
 	base = base or "item"
 	route, n = base, 2
@@ -81,7 +95,7 @@ def unique_route(base):
 # ---------------------------------------------------------------------------
 
 def create_item(*, item_code, item_name, item_group, price=None, description="",
-		publish=False, gallery=(), supporting=(), main=None, is_stock_item=0):
+		publish=False, gallery=(), supporting=(), main=None, is_stock_item=0, garment=None):
 	"""New Item + Website Item (+ slideshow, price). Returns the Website Item doc.
 
 	gallery / supporting are File doc names; main is a File name from gallery.
@@ -114,6 +128,7 @@ def create_item(*, item_code, item_name, item_group, price=None, description="",
 	wi.route = unique_route(slugify(item_name))
 	wi.published = 1 if publish else 0
 	wi.short_description = description or ""
+	wi.update(garment or {})
 	wi.insert(ignore_permissions=True)
 
 	_add_photos(item, wi, gallery=gallery, supporting=supporting, main=main, set_main=True)
@@ -121,7 +136,7 @@ def create_item(*, item_code, item_name, item_group, price=None, description="",
 
 
 def create_item_with_options(*, item_code, item_name, item_group, kind, options, price=None,
-		description="", publish=False, gallery=(), supporting=(), main=None, is_stock_item=0):
+		description="", publish=False, gallery=(), supporting=(), main=None, is_stock_item=0, garment=None):
 	"""A template item plus one variant per size or colour, each with its own photos.
 
 	options: [{label, price, gallery, supporting, main}], files as File names.
@@ -157,10 +172,12 @@ def create_item_with_options(*, item_code, item_name, item_group, kind, options,
 		"attributes": [{"attribute": kind}],
 	}).insert(ignore_permissions=True)
 
+	garment = garment or {}
 	wi = make_website_item(template, save=False)
 	wi.route = unique_route(slugify(item_name))
 	wi.published = 1 if publish else 0
 	wi.short_description = description or ""
+	wi.update(garment)
 	wi.insert(ignore_permissions=True)
 	_add_photos(template, wi, gallery=gallery, supporting=supporting, main=main, set_main=True)
 
@@ -175,6 +192,11 @@ def create_item_with_options(*, item_code, item_name, item_group, kind, options,
 		variant_wi.route = unique_route(slugify(f"{item_name} {option['label']}"))
 		variant_wi.published = 1 if publish else 0
 		variant_wi.short_description = description or ""
+		variant_wi.update(garment)
+		if kind == "Size":
+			variant_wi.garment_length, variant_wi.garment_length_inches = option_length(
+				option, garment.get("garment_length"), garment.get("garment_length_inches")
+			)
 		variant_wi.insert(ignore_permissions=True)
 		_add_photos(
 			variant, variant_wi,
@@ -186,7 +208,7 @@ def create_item_with_options(*, item_code, item_name, item_group, kind, options,
 	return wi
 
 
-def add_to_item(*, item_code, gallery=(), supporting=(), main=None, set_main=False):
+def add_to_item(*, item_code, gallery=(), supporting=(), main=None, set_main=False, garment=None):
 	"""Append photos to an existing item's gallery / More Views."""
 	item = frappe.get_doc("Item", item_code)
 	wi_name = frappe.db.get_value("Website Item", {"item_code": item_code})
@@ -201,6 +223,9 @@ def add_to_item(*, item_code, gallery=(), supporting=(), main=None, set_main=Fal
 		wi.insert(ignore_permissions=True)
 		set_main = set_main or not item.image
 
+	details = {field: value for field, value in (garment or {}).items() if value}
+	if details:
+		wi.db_set(details)
 	_add_photos(item, wi, gallery=gallery, supporting=supporting, main=main, set_main=set_main)
 	return wi
 

@@ -27,14 +27,22 @@ SEAM_SPIKE = 4.0  # seam row's change vs the window median
 SEAM_MIN = 12.0  # …and at least this mean grey-level change
 
 
-def slice_grid(img, rows=1, cols=1):
+def slice_grid(img, rows=1, cols=1, exact=False):
 	"""Return (panels in reading order, seams_found).
 
 	seams_found is False when at least one cut fell back to the exact
 	fraction, i.e. we couldn't see where the panels meet.
+
+	With `exact`, the panels are known to sit at the exact fractions with no
+	borders, as on the image Mac, which draws each one and places them itself.
+	Looking for seams there only finds plain backdrop and cuts in the wrong place.
 	"""
 	img = img.convert("RGB")
 	rows, cols = max(1, int(rows or 1)), max(1, int(cols or 1))
+	if exact:
+		ys = [round(img.height * r / rows) for r in range(rows + 1)]
+		xs = [round(img.width * c / cols) for c in range(cols + 1)]
+		return [img.crop((xs[c], ys[r], xs[c + 1], ys[r + 1])) for r in range(rows) for c in range(cols)], True
 	if rows * cols == 1:
 		return [_trim(img)], True
 

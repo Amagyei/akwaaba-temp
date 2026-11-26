@@ -267,8 +267,91 @@ def _create_custom_fields():
 				"insert_after": "loom_warp_colors",
 				"hidden": 1,
 			},
+			{
+				"fieldname": "garment_section",
+				"label": "Garment Details",
+				"fieldtype": "Section Break",
+				"insert_after": "loom_bobbin_color",
+				"description": "Shown under Details on the product page, and told to the image model in Studio.",
+			},
+			{
+				"fieldname": "garment_shape",
+				"label": "Shape",
+				"fieldtype": "Select",
+				"options": "\nRectangle\nRectangle with sleeves\nShaped dress",
+				"insert_after": "garment_section",
+				"description": "Rectangle has no sleeves. Leave empty for skirts and other pieces that aren't a dress.",
+			},
+			{
+				"fieldname": "garment_length",
+				"label": "Length",
+				"fieldtype": "Select",
+				"options": "\nMini\nMidi\nMaxi",
+				"insert_after": "garment_shape",
+			},
+			{
+				"fieldname": "garment_length_inches",
+				"label": "Length In Inches",
+				"fieldtype": "Data",
+				"insert_after": "garment_length",
+				"description": "A number or a range, e.g. 58–60.",
+			},
+			{
+				"fieldname": "garment_waist",
+				"label": "Waist",
+				"fieldtype": "Select",
+				"options": "\nNarrow\nWide",
+				"insert_after": "garment_length_inches",
+				"description": "Narrow opens up. Wide is the same width from top to bottom.",
+			},
+			{
+				"fieldname": "garment_waist_inches",
+				"label": "Waist In Inches",
+				"fieldtype": "Data",
+				"insert_after": "garment_waist",
+			},
+			{
+				"fieldname": "garment_belt",
+				"label": "Belt",
+				"fieldtype": "Select",
+				"options": "\nInside\nOutside\nNo belt",
+				"insert_after": "garment_waist_inches",
+				"description": "Inside means it can't be seen.",
+			},
+			{
+				"fieldname": "garment_waist_closed_inches",
+				"label": "Waist Closes To (Inches)",
+				"fieldtype": "Data",
+				"insert_after": "garment_belt",
+			},
+			{
+				"fieldname": "garment_slit",
+				"label": "Slit At The Bottom",
+				"fieldtype": "Select",
+				"options": "\nNo slit\nSide\nFront",
+				"insert_after": "garment_waist_closed_inches",
+			},
+			{
+				"fieldname": "garment_details_hidden",
+				"label": "Hide These On The Product Page",
+				"fieldtype": "Check",
+				"insert_after": "garment_slit",
+			},
 		],
 		"Item Group": [
+			{
+				"fieldname": "homepage_slot",
+				"label": "Homepage Card",
+				"fieldtype": "Select",
+				"options": "\nShort\nMidi\nLong",
+				"insert_after": "item_group_name",
+				"in_list_view": 1,
+				"description": (
+					"The homepage shows three collections: one Short, one Midi, one Long. "
+					"Pick one to put this collection in that card; whichever collection "
+					"held it before is taken off."
+				),
+			},
 			{
 				"fieldname": "akwaaba_display_section",
 				"label": "Akwaaba Display",

@@ -30,6 +30,8 @@ def get_shop_collections(homepage_only=False, nav_only=False):
 
 	# Item Group may or may not have our custom fields (they get added on
 	# install). Guard so this still returns rows on a fresh site.
+	if frappe.db.exists("Custom Field", "Item Group-homepage_slot"):
+		fields.append("homepage_slot")
 	if frappe.db.exists("Custom Field", "Item Group-homepage_position"):
 		fields += [
 			"homepage_position",
@@ -65,6 +67,26 @@ def get_shop_collections(homepage_only=False, nav_only=False):
 		r.caption = r.get("homepage_caption") or ""
 		r.images = _collection_images(r.get("name"))
 	return rows
+
+
+HOMEPAGE_SLOTS = ("Short", "Midi", "Long")
+
+
+def get_homepage_collections():
+	"""The homepage cards: one Short, one Midi and one Long collection, as picked on
+	each Item Group's "Homepage Card". A card nobody has picked is left out. Until any
+	card is picked, the older Homepage Position ordering still decides."""
+	rows = get_shop_collections()
+	by_slot = {r.get("homepage_slot"): r for r in rows if r.get("homepage_slot")}
+	if not by_slot:
+		return get_shop_collections(homepage_only=True)
+	picked = []
+	for slot in HOMEPAGE_SLOTS:
+		r = by_slot.get(slot)
+		if r:
+			r.eyebrow = r.eyebrow or slot
+			picked.append(r)
+	return picked
 
 
 # The light copy a card should show, or the full photo where none exists yet.
@@ -169,6 +191,6 @@ def with_shared_context(context):
 	"""Populate context vars that every Akwaaba page needs (nav + footer)."""
 	context.akw_all_collections = get_shop_collections()
 	context.akw_nav_collections = get_shop_collections(nav_only=True)
-	context.akw_homepage_collections = get_shop_collections(homepage_only=True)
+	context.akw_homepage_collections = get_homepage_collections()
 	context.akw_contact = get_shop_contact()
 	return context
